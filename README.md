@@ -16,6 +16,13 @@ and writes the answer.
 
 </details>
 
+## In numbers
+
+- **Five agents:** planner, researcher, summariser, critic and writer, in plain Python with one state object and a trace per run.
+- **Citations are checked by code, not by vibes:** an evidence note is kept only if its quote appears verbatim in the cited chunk.
+- **Retrieval:** on 35 labelled questions over 317 chunks, hybrid search plus a cross-encoder rerank lifts Recall@5 from 0.857 to 0.929 and MRR@10 from 0.809 to 0.871 against dense-only, at about 1.8 s per query on a CPU. See [Evaluation](#evaluation).
+- **Tests:** `make test` runs the suite with a fake LLM, fake embeddings, fakeredis and embedded Chroma, so it needs no keys.
+
 ## The problem
 
 A single "stuff everything into one prompt" call cannot show where a claim came from, and a
