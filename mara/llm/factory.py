@@ -1,7 +1,8 @@
 """Factory: builds the configured providers and stacks the decorators around them.
 
     CachedLLM( ResilientLLM( CompositeProvider(generator, embedder) ) )
-       │            │                 ├─ generator: GeminiProvider | OpenAIProvider | None
+       │            │                 ├─ generator: Gemini | OpenAI | Anthropic provider | None,
+       │            │                 │             optionally FallbackGenerator(primary, secondary)
        │            │                 └─ embedder:  LocalEmbeddingProvider | Gemini | OpenAI
        │            └─ rate limit + retry with exponential backoff
        └─ Redis cache (a hit skips everything below)
@@ -22,14 +23,36 @@ from mara.llm.resilience import AsyncRateLimiter, ResilientLLM
 
 def llm_configuration_error(settings: Settings) -> str | None:
     """Why generate() would fail with these settings, or None if it is configured."""
-    if settings.llm_provider == "gemini" and settings.gemini_api_key is None:
-        return "LLM_PROVIDER=gemini but GEMINI_API_KEY is not set"
-    if settings.llm_provider == "openai" and settings.openai_api_key is None:
-        return "LLM_PROVIDER=openai but OPENAI_API_KEY is not set"
+    vendor = settings.llm_provider
+    if getattr(settings, f"{vendor}_api_key") is None:
+        return f"LLM_PROVIDER={vendor} but {vendor.upper()}_API_KEY is not set"
     return None
 
 
-def _build_vendor(vendor: str, settings: Settings):  # noqa: ANN202 - Gemini | OpenAI provider
+def _build_generator(settings: Settings) -> TextGenerator:
+    """The configured generator, wrapped in a fallback when one is configured with a key."""
+    primary = _build_vendor(settings.llm_provider, settings)
+    fallback = settings.llm_fallback_provider
+    if fallback in ("none", settings.llm_provider):
+        return primary
+    if getattr(settings, f"{fallback}_api_key") is None:
+        raise ValueError(f"LLM_FALLBACK_PROVIDER={fallback} needs {fallback.upper()}_API_KEY")
+    from mara.llm.fallback import FallbackGenerator
+
+    return FallbackGenerator(primary, _build_vendor(fallback, settings))
+
+
+def _build_vendor(vendor: str, settings: Settings):  # noqa: ANN202 - a vendor provider
+    if vendor == "anthropic":
+        from mara.llm.anthropic_provider import AnthropicProvider
+
+        assert settings.anthropic_api_key is not None
+        return AnthropicProvider(
+            api_key=settings.anthropic_api_key.get_secret_value(),
+            model=settings.anthropic_model,
+            effort=settings.anthropic_effort,
+            timeout_s=settings.llm_timeout_s,
+        )
     if vendor == "gemini":
         from mara.llm.gemini import GeminiProvider
 
@@ -58,16 +81,17 @@ def _build_vendor(vendor: str, settings: Settings):  # noqa: ANN202 - Gemini | O
 
 def build_base_provider(settings: Settings) -> CompositeProvider:
     error = llm_configuration_error(settings)
-    generator: TextGenerator | None = (
-        None if error else _build_vendor(settings.llm_provider, settings)
-    )
+    generator: TextGenerator | None = None if error else _build_generator(settings)
 
     embedder: Embedder
     if settings.embedding_provider == "local":
         from mara.llm.local_embeddings import LocalEmbeddingProvider
 
         embedder = LocalEmbeddingProvider(settings.local_embedding_model)
-    elif generator is not None and settings.embedding_provider == settings.llm_provider:
+    elif (
+        settings.embedding_provider == settings.llm_provider
+        and hasattr(generator, "embed")  # not a FallbackGenerator, which only generates
+    ):
         embedder = generator  # same vendor: one client serves both
     else:
         key = getattr(settings, f"{settings.embedding_provider}_api_key")

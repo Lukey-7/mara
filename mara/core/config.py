@@ -17,7 +17,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # --- LLM provider selection (Strategy chosen by the factory) ---
-    llm_provider: Literal["gemini", "openai"] = "gemini"
+    llm_provider: Literal["gemini", "openai", "anthropic"] = "gemini"
+    # Asked when the primary provider fails (no credit, outage, refusal). "none" disables.
+    llm_fallback_provider: Literal["none", "gemini", "openai", "anthropic"] = "none"
 
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
@@ -29,6 +31,11 @@ class Settings(BaseSettings):
     # medium, high, xhigh, max). Left unset for models that do not take it.
     openai_reasoning_effort: str | None = None
     openai_embedding_model: str = "text-embedding-3-small"
+
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = "claude-opus-5-5"
+    # Thinking depth and token spend (low, medium, high, xhigh, max); empty = model default.
+    anthropic_effort: str | None = "medium"
 
     # --- Embeddings: local by default so ingestion + search need no key and no rate limit ---
     embedding_provider: Literal["local", "gemini", "openai"] = "local"
